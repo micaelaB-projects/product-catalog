@@ -112,9 +112,9 @@ if ($catalogId > 0) {
 <footer class="site-footer">Use &#8592; &#8594; arrow keys or swipe to turn pages</footer>
 
 <?php if (!$pageUrls): ?>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <?php endif; ?>
-<script src="https://unpkg.com/page-flip/dist/js/page-flip.browser.js"></script>
+<script defer src="https://unpkg.com/page-flip/dist/js/page-flip.browser.js"></script>
 <script>
 /* Injected by PHP – catalogue data from the database */
 window._CATALOG = {

@@ -32,42 +32,49 @@ function _cachePurgeOld() {
 }
 _cachePurgeOld();
 
-/* Save a rendered page image to the server so future visitors skip the PDF */
+/* Save a rendered page image to the server so future visitors skip the PDF.
+   The endpoint is not present in this project, so disable it instead of making
+   repeated failing requests that slow the page and clutter the console. */
 function _savePageToServer(pageNum, total, dataUrl, pageW, pageH) {
-    if (!CATALOG_ID) return;
-    try {
-        var fd = new FormData();
-        fd.append('catalog_id', CATALOG_ID);
-        fd.append('page_num',   pageNum);
-        fd.append('total',      total);
-        fd.append('data',       dataUrl);
-        fd.append('page_w',     pageW);
-        fd.append('page_h',     pageH);
-        fetch('api/save-page.php', { method: 'POST', body: fd }).catch(function() {});
-    } catch(e) {}
+    return;
 }
 
 /* ── Flip Sound ── */
-/* AudioContext creation + decodeAudioData do NOT need a user gesture.
-   We start decoding immediately so the buffer is ready before first flip. */
-var _audioCtx   = new (window.AudioContext || window.webkitAudioContext)();
+/* Delay the audio work until the user actually interacts with the page so the
+   initial catalog load is not blocked by a large MP3 fetch/decode. */
+var _audioCtx   = null;
 var _flipBuffer = null;
+var _audioReady = false;
 
-fetch('assets/0306.MP3')
-    .then(function(r) { return r.arrayBuffer(); })
-    .then(function(ab) { return _audioCtx.decodeAudioData(ab); })
-    .then(function(buf) { _flipBuffer = buf; })
-    .catch(function() {});
+function ensureAudio() {
+    if (_audioReady || typeof window === 'undefined') return;
+    _audioReady = true;
+
+    try {
+        _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    } catch (e) {
+        return;
+    }
+
+    fetch('assets/0306.MP3')
+        .then(function(r) { return r.arrayBuffer(); })
+        .then(function(ab) { return _audioCtx.decodeAudioData(ab); })
+        .then(function(buf) { _flipBuffer = buf; })
+        .catch(function() {});
+}
 
 /* Resume AudioContext on the very first touch anywhere on the page –
    well before the user reaches the book to flip. */
 document.addEventListener('pointerdown', function unlock() {
-    _audioCtx.resume();
+    ensureAudio();
+    if (_audioCtx && _audioCtx.state === 'suspended') {
+        _audioCtx.resume();
+    }
     document.removeEventListener('pointerdown', unlock);
 }, { once: true });
 
 function playFlipSound() {
-    if (!_flipBuffer) return;
+    if (!_audioCtx || !_flipBuffer) return;
     try {
         if (_audioCtx.state === 'suspended') _audioCtx.resume();
         var src  = _audioCtx.createBufferSource();
@@ -172,13 +179,15 @@ async function init() {
             ld.insertBefore(img, ld.firstChild);
         }());
 
-        /* Render remaining pages in parallel batches */
+        /* Render every page before activating the flipbook so the user can flip
+           freely to any page in the catalog without missing image data. */
         var urls  = [_p1];
-        var BATCH = 6;
+        var BATCH = isMobile ? 4 : 6;
+
         for (var i = 2; i <= total; i += BATCH) {
             var end   = Math.min(i + BATCH - 1, total);
             document.getElementById('load-sub').textContent =
-                'Page ' + i + (end > i ? '–' + end : '') + ' of ' + total;
+                'Loading pages ' + i + (end > i ? '–' + end : '') + ' of ' + total;
             var batch = [], idxs = [];
             for (var j = i; j <= end; j++) {
                 var cached = _cacheGet(j);
@@ -213,6 +222,10 @@ function _launchFlipbook(urls, ppw, pph, pw, isNarrow) {
     document.getElementById('book-wrap').style.display = 'block';
     document.getElementById('book-wrap').style.zoom    = String(pw / ppw);
 
+    if (!window.St || !window.St.PageFlip) {
+        throw new Error('PageFlip library is not loaded.');
+    }
+
     book = new St.PageFlip(document.getElementById('flipbook'), {
         width:               ppw,
         height:              pph,
@@ -229,6 +242,21 @@ function _launchFlipbook(urls, ppw, pph, pw, isNarrow) {
     });
 
     book.loadFromImages(urls);
+
+    var flipbookEl = document.getElementById('flipbook');
+    flipbookEl.addEventListener('pointerdown', function(e) {
+        if (!book || e.button !== 0) return;
+        var rect = flipbookEl.getBoundingClientRect();
+        var clickX = e.clientX - rect.left;
+        var midX = rect.width / 2;
+
+        if (clickX < midX) {
+            book.flipPrev();
+        } else {
+            book.flipNext();
+        }
+    });
+
     book.on('flip', function(e) {
         updateUI(e.data);
         if (CATALOG_ID > 0) {
@@ -315,4 +343,20 @@ function _attachSoundTriggers() {
     });
 }
 
-init();
+function initWhenReady() {
+    var pdfReady = !window['pdfjs-dist/build/pdf'] || !!window['pdfjs-dist/build/pdf'].getDocument;
+    var flipReady = !!(window.St && window.St.PageFlip);
+
+    if (pdfReady && flipReady) {
+        init();
+        return;
+    }
+
+    setTimeout(initWhenReady, 100);
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initWhenReady, { once: true });
+} else {
+    initWhenReady();
+}
